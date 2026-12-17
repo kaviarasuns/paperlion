@@ -5,6 +5,17 @@ import { Database } from "../db/database.ts";
 import * as t from "../db/schema.ts";
 import { type SessionRecord, SessionStore } from "./session-store.ts";
 
+/**
+ * Rows per INSERT. Postgres allows at most 32,767 bind parameters in one statement,
+ * and an order row uses 12, so a long session must be written in several statements.
+ */
+const ROWS_PER_INSERT = 1_000;
+
+const chunks = <A>(rows: ReadonlyArray<A>): Array<Array<A>> =>
+  Array.from({ length: Math.ceil(rows.length / ROWS_PER_INSERT) }, (_, i) =>
+    rows.slice(i * ROWS_PER_INSERT, (i + 1) * ROWS_PER_INSERT),
+  );
+
 export const SessionStoreDrizzle = Layer.effect(
   SessionStore,
   Effect.gen(function* () {
@@ -90,10 +101,15 @@ export const SessionStoreDrizzle = Layer.effect(
                   set: { status: record.status, cursor: record.cursor, updatedAt: sql`now()` },
                 });
 
-              if (record.book.orders.length > 0) {
+              const orders = record.book.orders.map((o, seq) => ({
+                ...o,
+                sessionId: record.id,
+                seq,
+              }));
+              for (const rows of chunks(orders)) {
                 yield* tx
                   .insert(t.replayOrder)
-                  .values(record.book.orders.map((o, seq) => ({ ...o, sessionId: record.id, seq })))
+                  .values(rows)
                   .onConflictDoUpdate({
                     target: [t.replayOrder.sessionId, t.replayOrder.id],
                     // The engine only ever changes these two fields of an order.
@@ -101,11 +117,14 @@ export const SessionStoreDrizzle = Layer.effect(
                   });
               }
 
-              if (record.book.fills.length > 0) {
-                yield* tx
-                  .insert(t.replayFill)
-                  .values(record.book.fills.map((f, seq) => ({ ...f, sessionId: record.id, seq })))
-                  .onConflictDoNothing();
+              // Fills are append-only, so rows already saved are skipped.
+              const fills = record.book.fills.map((f, seq) => ({
+                ...f,
+                sessionId: record.id,
+                seq,
+              }));
+              for (const rows of chunks(fills)) {
+                yield* tx.insert(t.replayFill).values(rows).onConflictDoNothing();
               }
             }),
           ),

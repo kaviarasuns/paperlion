@@ -9,6 +9,7 @@ import { runMigrations } from "../src/db/migrate.ts";
 import * as t from "../src/db/schema.ts";
 import {
   applyBar,
+  cancelOrder,
   DEFAULT_ENGINE_CONFIG,
   EMPTY_BOOK,
   type OrderRequest,
@@ -117,6 +118,23 @@ const contract = (name: string, storeLayer: Layer.Layer<SessionStore, unknown>) 
         expect(filled.book.fills).toHaveLength(2);
         yield* store.save(filled);
         expect(yield* store.find(first.id)).toEqual(filled);
+      }),
+    );
+
+    it.effect("reads back a session with more orders than one INSERT can carry", () =>
+      Effect.gen(function* () {
+        const store = yield* SessionStore;
+        // Placing and cancelling costs nothing, so a session can collect thousands
+        // of cancelled orders; 3,000 order rows need 36,000 bind parameters.
+        let record = place(newRecord(), buy(1), 100);
+        for (let i = 0; i < 3_000; i++) {
+          const placed = place(record, { ...buy(1), type: "LIMIT", price: 50 }, 100);
+          const book = cancelOrder(placed.book, placed.book.orders.at(-1)!.id);
+          if (book === null) throw new Error("order was not open");
+          record = { ...placed, book };
+        }
+        yield* store.save(record);
+        expect(yield* store.find(record.id)).toEqual(record);
       }),
     );
 

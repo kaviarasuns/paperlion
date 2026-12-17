@@ -73,9 +73,13 @@ const marketFill = (
   return fillOrder(order, price, Math.abs(price - reference), minute, config);
 };
 
+/** Far above any real NSE order, and small enough to store as a 32-bit integer. */
+export const MAX_ORDER_QTY = 10_000_000;
+
 const validateShape = (req: OrderRequest, lastPrice: number): string | null => {
   if (!Number.isInteger(req.qty) || req.qty <= 0)
     return "Quantity must be a whole number above zero.";
+  if (req.qty > MAX_ORDER_QTY) return "Quantity must be at most 10,000,000.";
   const needsPrice = req.type === "LIMIT" || req.type === "SL";
   const needsTrigger = req.type === "SL" || req.type === "SL-M";
   if (needsPrice && !isPrice(req.price)) return "This order type needs a limit price.";

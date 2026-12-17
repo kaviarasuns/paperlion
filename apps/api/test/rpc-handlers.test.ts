@@ -3,7 +3,7 @@ import { type OrderId, ReplayRpcs, type SessionId } from "@paperlion/contracts";
 import { Effect, Layer } from "effect";
 import { RpcTest } from "effect/rpc";
 import { ReplayRpcsLive } from "../src/replay/rpc-handlers.ts";
-import { SessionStoreInMemory } from "../src/replay/session-store.ts";
+import { SessionStore, SessionStoreInMemory } from "../src/replay/session-store.ts";
 import { WARMUP_BARS } from "../src/replay/session.ts";
 import { bar, flat } from "./support/bars.ts";
 import {
@@ -23,17 +23,26 @@ const DAY = [
 
 const makeClient = () => RpcTest.makeClient(ReplayRpcs);
 
+/** Like the in-memory store, but reads take a moment, as they do against Postgres. */
+const SessionStoreWithLatency = Layer.effect(
+  SessionStore,
+  Effect.gen(function* () {
+    const inner = yield* SessionStore;
+    return SessionStore.of({
+      find: (id) => inner.find(id).pipe(Effect.tap(() => Effect.yieldNow)),
+      save: inner.save,
+    });
+  }),
+).pipe(Layer.provide(SessionStoreInMemory));
+
 const run = <A, E>(
   f: (client: Effect.Success<ReturnType<typeof makeClient>>) => Effect.Effect<A, E>,
+  store: Layer.Layer<SessionStore> = SessionStoreInMemory,
 ) =>
   Effect.gen(function* () {
     const client = yield* makeClient();
     return yield* f(client);
-  }).pipe(
-    Effect.provide(
-      ReplayRpcsLive.pipe(Layer.provide([scriptedPriceSource(DAY), SessionStoreInMemory])),
-    ),
-  );
+  }).pipe(Effect.provide(ReplayRpcsLive.pipe(Layer.provide([scriptedPriceSource(DAY), store]))));
 
 const practice = { pick: { instrumentId: SCRIPTED_INSTRUMENT, date: SCRIPTED_DATE } };
 
@@ -124,6 +133,31 @@ describe("ReplayRpcs", () => {
       );
       expect(outcome.error).toMatchObject({ _tag: "OrderRejected" });
       expect(outcome.view.orders).toHaveLength(0);
+    }),
+  );
+
+  it.effect("keeps every order and fill when two orders are placed at the same moment", () =>
+    Effect.gen(function* () {
+      const view = yield* run(
+        (client) =>
+          Effect.gen(function* () {
+            const { id: sessionId } = yield* client.StartSession(practice);
+            const order = {
+              sessionId,
+              side: "BUY",
+              product: "MIS",
+              type: "MARKET",
+              qty: 1,
+            } as const;
+            yield* Effect.all([client.PlaceOrder(order), client.PlaceOrder(order)], {
+              concurrency: "unbounded",
+            });
+            return yield* client.GetSession({ sessionId });
+          }),
+        SessionStoreWithLatency,
+      );
+      expect(view.orders).toHaveLength(2);
+      expect(view.fills).toHaveLength(2);
     }),
   );
 
