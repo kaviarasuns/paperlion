@@ -5,10 +5,11 @@ import { HttpRouter } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
 import { createServer } from "node:http";
 import { ApiConfig } from "./config.ts";
+import { DatabaseLive } from "./db/database.ts";
 import { PublicApiLive } from "./http/public-api.ts";
 import { FixturePriceSource } from "./market/fixture-price-source.ts";
 import { ReplayRpcsLive } from "./replay/rpc-handlers.ts";
-import { SessionStoreInMemory } from "./replay/session-store.ts";
+import { SessionStoreDrizzle } from "./replay/session-store-drizzle.ts";
 
 const RpcRoutes = RpcServer.layerHttp({
   group: ReplayRpcs,
@@ -27,7 +28,8 @@ const ServerLive = Layer.unwrap(
 
 const AppLive = HttpRouter.serve(Routes).pipe(
   Layer.provide(ServerLive),
-  Layer.provide([FixturePriceSource, SessionStoreInMemory]),
+  Layer.provide([FixturePriceSource, SessionStoreDrizzle]),
+  Layer.provide(DatabaseLive),
 );
 
 Layer.launch(AppLive).pipe(NodeRuntime.runMain);

@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vp run --parallel -F @paperlion/api -F @paperlion/web dev",
+    "dev": "docker compose up -d --wait && pnpm db:migrate && vp run --parallel -F @paperlion/api -F @paperlion/web dev",
+    "db:migrate": "pnpm --filter @paperlion/api db:migrate",
+    "db:reset": "docker compose down -v && docker compose up -d --wait && pnpm db:migrate",
     "build": "vp run -r build",
     "check": "vp check",
     "lint": "vp lint",

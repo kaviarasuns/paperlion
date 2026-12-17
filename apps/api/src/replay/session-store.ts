@@ -16,7 +16,7 @@ export interface SessionRecord {
   readonly book: Book;
 }
 
-/** Holds replay sessions. Implementations: in-memory only so far; a restart forgets them. */
+/** Holds replay sessions. Postgres in the running app; in memory for tests. */
 export class SessionStore extends Context.Service<
   SessionStore,
   {
