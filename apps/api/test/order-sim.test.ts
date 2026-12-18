@@ -139,6 +139,13 @@ describe("order validation", () => {
     expect(rejection(EMPTY_BOOK, buy({ qty: 1.5 }))).toMatch(/whole number/);
   });
 
+  it("rejects a quantity above the largest order size", () => {
+    expect(rejection(EMPTY_BOOK, buy({ qty: 10_000_001, product: "MIS" }), 0.0002)).toMatch(
+      /at most 10,000,000/,
+    );
+    expect(rejection(EMPTY_BOOK, buy({ qty: 10_000_000 }), 0.0002)).toBeNull();
+  });
+
   it("rejects a limit order without a price and a stop without a trigger", () => {
     expect(rejection(EMPTY_BOOK, buy({ type: "LIMIT" }))).toMatch(/limit price/);
     expect(rejection(EMPTY_BOOK, sell({ type: "SL-M" }))).toMatch(/trigger price/);
